@@ -16,12 +16,20 @@
 <% if (!list.length) { %>
   <div class="notice">Здесь пусто.</div>
 <% } else { %>
+<form method="post" action="/admin/orders/delete" data-bulk data-confirm="Удалить отмеченные заказы? Оплаченные и ещё не отправленные — деньги вернутся на баланс покупателей. Это нельзя отменить.">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="back" value="<%= originalUrl %>">
+<div class="bulk-bar" data-bulk-bar hidden>
+  <span data-bulk-count></span>
+  <button class="btn btn--sm btn--danger" type="submit">Удалить</button>
+</div>
 <div class="table-wrap">
   <table class="table">
-    <thead><tr><th>Заказ</th><th>Покупатель</th><th>Город</th><th>Товаров</th><th>Статус</th><th class="num">Сумма</th></tr></thead>
+    <thead><tr><th class="check"><input type="checkbox" data-bulk-all aria-label="Отметить все"></th><th>Заказ</th><th>Покупатель</th><th>Город</th><th>Товаров</th><th>Статус</th><th class="num">Сумма</th></tr></thead>
     <tbody>
       <% list.forEach((o) => { const st = ORDER_STATUSES[o.status] || { tone: 'muted', short: o.status }; %>
         <tr data-href="/admin/orders/<%= o.id %>">
+          <td class="check"><input type="checkbox" name="ids" value="<%= o.id %>" data-bulk-item aria-label="Отметить <%= o.number %>"></td>
           <td><a href="/admin/orders/<%= o.id %>"><b><%= o.number %></b></a><div class="muted small"><%= fmt.dateTime(o.created_at) %></div></td>
           <td><%= o.customer_name %><div class="muted small"><%= o.email %> · <%= o.phone %></div></td>
           <td><%= o.city %></td>
@@ -33,5 +41,6 @@
     </tbody>
   </table>
 </div>
+</form>
 <% } %>
 <%- include('_footer') %>

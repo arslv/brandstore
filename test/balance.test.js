@@ -15,6 +15,7 @@ const db = require('../src/db');
 const balance = require('../src/services/balance');
 const orders = require('../src/services/orders');
 const yookassa = require('../src/lib/yookassa');
+const accounts = require('../src/services/accounts');
 console.log = origLog;
 
 const store = db.prepare("SELECT id FROM stores WHERE slug = 'zara'").get();
@@ -125,6 +126,51 @@ test('чеки зачёта аванса: сумма заказа расклад
     yookassa.receiptsOn = orig.on;
     yookassa.createSettlementReceipt = orig.send;
   }
+});
+
+test('удаление заказа: оплаченный — деньги на баланс, отправленный — без возврата; история баланса остаётся', async () => {
+  const u = newUser();
+  topup(u, 100000);
+  addToCart(u, 30);
+  const paid = await quiet(() => orders.createFromCart({ owner: `u:${u}`, userId: u, form }));
+  addToCart(u, 20);
+  const shipped = await quiet(() => orders.createFromCart({ owner: `u:${u}`, userId: u, form }));
+  await quiet(() => orders.setStatus(shipped.id, 'shipped', { notify: false }));
+  const before = balance.get(u);
+  const r1 = orders.remove(paid.id);
+  assert.strictEqual(r1.refunded, paid.total_rub);
+  assert.strictEqual(balance.get(u), before + paid.total_rub);
+  const r2 = orders.remove(shipped.id);
+  assert.strictEqual(r2.refunded, 0, 'отправленный заказ — без возврата');
+  assert.strictEqual(balance.get(u), before + paid.total_rub);
+  assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE id IN (?, ?)').get(paid.id, shipped.id).n, 0);
+  assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM order_items WHERE order_id IN (?, ?)').get(paid.id, shipped.id).n, 0);
+  const notes = db.prepare("SELECT note FROM balance_ops WHERE user_id = ? AND type IN ('order', 'refund')").all(u).map((r) => r.note);
+  assert.ok(notes.length === 3 && notes.every((n) => /заказ QL-\d+ удалён/.test(n)), 'операции остались с номером заказа');
+  assert.strictEqual(orders.remove(paid.id), null);
+});
+
+test('удаление аккаунта: данные стёрты, войти нельзя, остаток списан, админа удалить нельзя', async () => {
+  const u = newUser();
+  const email = db.prepare('SELECT email FROM users WHERE id = ?').get(u).email;
+  topup(u, 100000);
+  addToCart(u, 10);
+  const order = await quiet(() => orders.createFromCart({ owner: `u:${u}`, userId: u, form }));
+  addToCart(u, 15);
+  const r = accounts.removeAccount(u, { withOrders: true });
+  assert.ok(r.ok);
+  assert.strictEqual(r.ordersDeleted, 1);
+  assert.strictEqual(r.balanceWrittenOff, 100000 - order.total_rub);
+  assert.strictEqual(balance.get(u), 0);
+  const row = db.prepare('SELECT * FROM users WHERE id = ?').get(u);
+  assert.ok(row.deleted_at);
+  assert.notStrictEqual(row.email, email);
+  assert.strictEqual(row.phone, '');
+  assert.strictEqual(db.prepare('SELECT id FROM users WHERE email = ? AND deleted_at IS NULL').get(email), undefined, 'по старой почте не войти');
+  assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM cart_items WHERE owner = ?').get(`u:${u}`).n, 0);
+  assert.ok(accounts.removeAccount(u).error, 'второй раз — ошибка');
+  const admin = db.prepare("SELECT id FROM users WHERE role = 'admin'").get();
+  assert.ok(accounts.removeAccount(admin.id).error, 'админа удалить нельзя');
 });
 
 test.after(() => { try { db.close && db.close(); } catch {} fs.rmSync(dir, { recursive: true, force: true }); });

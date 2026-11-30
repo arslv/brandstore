@@ -119,3 +119,14 @@
 .balance-big { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .balance-big b { font-size: 28px; letter-spacing: -0.02em; }
 .table tr.is-out td { opacity: .55; }
+
+/* ---------- Удаление ---------- */
+.danger-zone { border-color: rgba(180, 49, 42, .35); }
+.danger-zone .panel__title { color: var(--sale); }
+.table th.check, .table td.check { width: 36px; padding-right: 0; }
+.table td.check input, .table th.check input { width: 16px; height: 16px; accent-color: var(--ink); cursor: pointer; }
+.bulk-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-bottom: 12px; padding: 10px 14px; background: var(--ink); color: var(--bg); border-radius: var(--radius); }
+.bulk-bar[hidden] { display: none; }
+.bulk-bar .btn--danger { background: var(--bg); color: var(--sale); border-color: var(--bg); }
+.bulk-bar .btn--danger:hover { background: #FBEAEA; }

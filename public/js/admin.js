@@ -7,6 +7,22 @@
       window.location.href = tr.dataset.href;
     });
   });
+  // Список заказов: отметить несколько и удалить
+  document.querySelectorAll('form[data-bulk]').forEach((form) => {
+    const items = [...form.querySelectorAll('[data-bulk-item]')];
+    const all = form.querySelector('[data-bulk-all]');
+    const bar = form.querySelector('[data-bulk-bar]');
+    const count = form.querySelector('[data-bulk-count]');
+    const sync = () => {
+      const n = items.filter((i) => i.checked).length;
+      bar.hidden = n === 0;
+      count.textContent = `Отмечено: ${n}`;
+      if (all) { all.checked = n > 0 && n === items.length; all.indeterminate = n > 0 && n < items.length; }
+    };
+    items.forEach((i) => i.addEventListener('change', sync));
+    if (all) all.addEventListener('change', () => { items.forEach((i) => { i.checked = all.checked; }); sync(); });
+    sync();
+  });
   // Проверка ссылки в карточке магазина
   const box = document.querySelector('[data-parse-test]');
   if (box) {

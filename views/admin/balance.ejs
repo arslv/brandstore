@@ -1,10 +1,10 @@
 <%- include('_header') %>
 <div class="admin__head">
   <div>
-    <% if (customer) { %><div class="crumbs" style="margin:0 0 6px"><a href="/admin/balance">Балансы</a><span>/</span><span><%= customer.name || customer.email %></span></div><% } %>
+    <% if (customer) { %><div class="crumbs" style="margin:0 0 6px"><a href="/admin/users">Покупатели</a><span>/</span><span><%= customer.name || customer.email %></span></div><% } %>
     <h1><%= customer ? (customer.name || customer.email) : 'Балансы' %></h1>
     <div class="muted small" style="margin-top:4px">
-      <% if (customer) { %><%= customer.email %><%= customer.phone ? ' · ' + customer.phone : '' %> · <a class="link" href="/admin/orders?q=<%= encodeURIComponent(customer.email) %>">заказы</a><% } else { %>На балансах покупателей всего <b><%= fmt.rub(total) %></b><% } %>
+      <% if (customer && customer.deleted_at) { %>Аккаунт удалён <%= fmt.dateTime(customer.deleted_at) %><% } else if (customer) { %><%= customer.email %><%= customer.phone ? ' · ' + customer.phone : '' %> · <a class="link" href="/admin/orders?q=<%= encodeURIComponent(customer.email) %>">заказы (<%= customerOrders %>)</a><% } else { %>На балансах покупателей всего <b><%= fmt.rub(total) %></b><% } %>
     </div>
   </div>
   <% if (customer) { %><div class="balance-big"><span class="muted small">Баланс</span><b><%= fmt.rub(userBalanceRub) %></b></div><% } %>
@@ -71,7 +71,8 @@
     <% } %>
   </div>
 
-  <% if (customer) { %>
+  <% if (customer && !customer.deleted_at) { %>
+  <div class="stack">
   <form class="panel" method="post" action="/admin/balance/adjust">
     <input type="hidden" name="_csrf" value="<%= csrfToken %>">
     <input type="hidden" name="user_id" value="<%= customer.id %>">
@@ -91,6 +92,23 @@
     <button class="btn btn--block" type="submit">Сохранить</button>
     <p class="muted small" style="margin:12px 0 0">Вернуть деньги на карту: сделайте возврат платежа в кабинете ЮKassa (чек возврата она отправит сама), затем спишите эту сумму здесь.</p>
   </form>
+
+  <% if (customer.role !== 'admin') { %>
+  <form class="panel danger-zone" id="delete" method="post" action="/admin/users/<%= customer.id %>/delete"
+    data-confirm="Удалить аккаунт <%= customer.email %>? Человек больше не сможет войти. Это нельзя отменить.">
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+    <p class="panel__title">Удалить аккаунт</p>
+    <p class="muted small" style="margin-top:-8px">Имя, телефон и адрес стираются, войти будет нельзя, почту можно снова использовать для регистрации. История баланса остаётся без имени.</p>
+    <% if (customerOrders) { %>
+      <label class="checkbox" style="margin-bottom:10px"><input type="checkbox" name="with_orders" value="1"><span>Удалить и заказы покупателя (<%= customerOrders %>) — без возврата денег</span></label>
+    <% } %>
+    <% if (userBalanceRub > 0) { %>
+      <label class="checkbox" style="margin-bottom:10px"><input type="checkbox" name="confirm_balance" value="1" required><span>На балансе <%= fmt.rub(userBalanceRub) %> — списать остаток</span></label>
+    <% } %>
+    <button class="btn btn--danger btn--block" type="submit" style="margin-top:4px">Удалить аккаунт</button>
+  </form>
+  <% } %>
+  </div>
   <% } %>
 </div>
 <%- include('_footer') %>

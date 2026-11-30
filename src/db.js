@@ -211,6 +211,8 @@ addColumn('orders', 'consent_at', 'TEXT');
 addColumn('orders', 'consent_version', "TEXT NOT NULL DEFAULT ''");
 // сколько по заказу вернули на баланс (товар закончился, отмена)
 addColumn('orders', 'refunded_rub', 'INTEGER NOT NULL DEFAULT 0');
+// аккаунт удалён менеджером (обезличен, см. src/services/accounts.js)
+addColumn('users', 'deleted_at', 'TEXT');
 
 // ---------- Настройки по умолчанию ----------
 // Текст для покупателя в режиме «Перевод по реквизитам» (показывается после заявки на пополнение)

@@ -17,6 +17,7 @@ const { parseProduct, browserStatus } = require('../lib/parser');
 const { safeUrl, slugify, regionPrefix, rootDomain } = require('../lib/urls');
 const orders = require('../services/orders');
 const balance = require('../services/balance');
+const accounts = require('../services/accounts');
 const { categoryList } = require('../services/stores');
 
 const router = express.Router();
@@ -57,7 +58,7 @@ router.get('/', (req, res) => {
   const recent = db.prepare('SELECT * FROM orders ORDER BY id DESC LIMIT 8').all();
   const paidSum = db.prepare("SELECT COALESCE(SUM(total_rub),0) AS s FROM orders WHERE status IN ('paid','purchased','shipped','delivered')").get().s;
   const monthSum = db.prepare("SELECT COALESCE(SUM(total_rub),0) AS s FROM orders WHERE status IN ('paid','purchased','shipped','delivered') AND paid_at >= datetime('now','-30 days')").get().s;
-  const users = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'customer'").get().n;
+  const users = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'customer' AND deleted_at IS NULL").get().n;
   const toBuy = db.prepare("SELECT COALESCE(SUM(oi.qty), 0) AS n FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE o.status = 'paid' AND oi.item_status != 'unavailable'").get().n;
   const balances = db.prepare("SELECT COALESCE(SUM(amount_rub), 0) AS s FROM balance_ops WHERE status = 'done'").get().s;
   res.render('admin/dashboard', {
@@ -77,7 +78,7 @@ router.get('/orders', (req, res) => {
   const list = db.prepare(`SELECT o.*, (SELECT COALESCE(SUM(qty),0) FROM order_items WHERE order_id = o.id) AS item_count
     FROM orders o ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY o.id DESC LIMIT 300`).all(params);
   const counts = Object.fromEntries(db.prepare('SELECT status, COUNT(*) AS n FROM orders GROUP BY status').all().map((r) => [r.status, r.n]));
-  res.render('admin/orders', { title: 'Заказы', list, status, q, counts });
+  res.render('admin/orders', { originalUrl: req.originalUrl, title: 'Заказы', list, status, q, counts });
 });
 
 router.get('/orders/:id', (req, res, next) => {
@@ -99,6 +100,29 @@ router.post('/orders/:id/items/:itemId/refund', (req, res, next) => {
   else if (r.cancelled) req.flash('ok', `Товаров в заказе не осталось — заказ отменён, на баланс покупателя возвращено ${fmtRub(r.amount)}.`);
   else req.flash('ok', `На баланс покупателя возвращено ${fmtRub(r.amount)}. Покупатель получил письмо.`);
   res.redirect(`/admin/orders/${order.id}`);
+});
+
+// Удаление заказов. Оплаченный и не отправленный — сумма сначала возвращается на баланс покупателя (orders.remove).
+router.post('/orders/:id/delete', (req, res, next) => {
+  const r = orders.remove(Number(req.params.id), { adminId: req.user.id });
+  if (!r) return next();
+  req.flash('ok', `Заказ ${r.number} удалён.${r.refunded ? ` На баланс покупателя возвращено ${fmtRub(r.refunded)}.` : ''}`);
+  res.redirect('/admin/orders');
+});
+
+// Несколько заказов из списка (галочки)
+router.post('/orders/delete', (req, res) => {
+  const ids = [].concat(req.body.ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500);
+  let n = 0;
+  let refunded = 0;
+  for (const id of ids) {
+    const r = orders.remove(id, { adminId: req.user.id });
+    if (r) { n += 1; refunded += r.refunded; }
+  }
+  req.flash(n ? 'ok' : 'error', n
+    ? `Удалено заказов: ${n}.${refunded ? ` На балансы покупателей возвращено ${fmtRub(refunded)}.` : ''}`
+    : 'Отметьте заказы, которые нужно удалить.');
+  res.redirect(String(req.body.back || '').startsWith('/admin/orders') ? req.body.back : '/admin/orders');
 });
 
 router.post('/orders/:id/status', (req, res, next) => {
@@ -282,15 +306,34 @@ router.get('/users', (req, res) => {
   const list = db.prepare(`SELECT u.*, (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS orders_count,
     (SELECT COALESCE(SUM(total_rub),0) FROM orders o WHERE o.user_id = u.id AND o.status IN ('paid','purchased','shipped','delivered')) AS paid_sum,
     (SELECT COALESCE(SUM(amount_rub),0) FROM balance_ops b WHERE b.user_id = u.id AND b.status = 'done') AS balance_rub
-    FROM users u ORDER BY u.id DESC LIMIT 500`).all();
+    FROM users u WHERE u.deleted_at IS NULL ORDER BY u.id DESC LIMIT 500`).all();
   res.render('admin/users', { title: 'Покупатели', list });
+});
+
+// Удаление аккаунта (обезличивание, см. src/services/accounts.js). Деньги на балансе пропадают —
+// поэтому при ненулевом балансе нужна отдельная галочка-подтверждение.
+router.post('/users/:id/delete', (req, res, next) => {
+  const u = db.prepare('SELECT id, email, role FROM users WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  if (!u) return next();
+  const left = balance.get(u.id);
+  if (left > 0 && !req.body.confirm_balance) {
+    req.flash('error', `На балансе ${fmtRub(left)}. Верните их покупателю или отметьте, что остаток можно списать.`);
+    return res.redirect(`/admin/balance?user=${u.id}#delete`);
+  }
+  const r = accounts.removeAccount(u.id, { withOrders: Boolean(req.body.with_orders), adminId: req.user.id });
+  if (r.error) {
+    req.flash('error', r.error);
+    return res.redirect(`/admin/balance?user=${u.id}`);
+  }
+  req.flash('ok', `Аккаунт ${r.email} удалён.${r.ordersDeleted ? ` Удалено заказов: ${r.ordersDeleted}.` : ''}${r.balanceWrittenOff > 0 ? ` Списан остаток ${fmtRub(r.balanceWrittenOff)}.` : ''}`);
+  res.redirect('/admin/users');
 });
 
 // ---------- Балансы покупателей ----------
 // Все операции; ?user=ID — один покупатель: его баланс, история и ручная корректировка.
 router.get('/balance', (req, res) => {
   // customer, а не user: user в шаблонах — вошедший администратор
-  const customer = req.query.user ? db.prepare('SELECT id, name, email, phone FROM users WHERE id = ?').get(req.query.user) : null;
+  const customer = req.query.user ? db.prepare('SELECT id, name, email, phone, role, deleted_at FROM users WHERE id = ?').get(req.query.user) : null;
   const only = customer ? 'AND b.user_id = ?' : '';
   const args = customer ? [customer.id] : [];
   const pending = db.prepare(`SELECT b.*, u.name, u.email FROM balance_ops b JOIN users u ON u.id = b.user_id
@@ -298,8 +341,9 @@ router.get('/balance', (req, res) => {
   const ops = db.prepare(`SELECT b.*, u.name, u.email, o.number AS order_number FROM balance_ops b JOIN users u ON u.id = b.user_id LEFT JOIN orders o ON o.id = b.order_id
     WHERE (b.status = 'done' OR b.provider = 'manual' OR b.status = 'failed') ${only} ORDER BY b.id DESC LIMIT 300`).all(...args);
   const total = db.prepare("SELECT COALESCE(SUM(amount_rub), 0) AS s FROM balance_ops WHERE status = 'done'").get().s;
+  const customerOrders = customer ? db.prepare('SELECT COUNT(*) AS n FROM orders WHERE user_id = ?').get(customer.id).n : 0;
   res.render('admin/balance', {
-    title: customer ? `Баланс: ${customer.name || customer.email}` : 'Балансы', customer, userBalanceRub: customer ? balance.get(customer.id) : 0,
+    title: customer ? `Баланс: ${customer.name || customer.email}` : 'Балансы', customer, customerOrders, userBalanceRub: customer ? balance.get(customer.id) : 0,
     pending, ops, total, BALANCE_OPS, methodLabel: payments.methodLabel,
   });
 });
@@ -327,7 +371,7 @@ router.post('/balance/:id/reject', (req, res, next) => {
 
 // Ручная корректировка: + зачислить, − списать (например, вернули остаток на карту через кабинет ЮKassa)
 router.post('/balance/adjust', (req, res) => {
-  const user = db.prepare('SELECT id FROM users WHERE id = ?').get(req.body.user_id);
+  const user = db.prepare('SELECT id FROM users WHERE id = ? AND deleted_at IS NULL').get(req.body.user_id);
   if (!user) return res.redirect('/admin/balance');
   const amount = balance.parseAmount(req.body.amount) * (req.body.sign === 'minus' ? -1 : 1);
   const note = String(req.body.note || '').trim().slice(0, 300);

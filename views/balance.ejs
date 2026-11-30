@@ -61,7 +61,7 @@
                       <% } else if (op.type === 'refund') { %>Возврат по заказу <% if (op.order_id) { %><a class="link" href="/account/orders/<%= op.order_id %>"><%= op.order_number %></a><% } %>
                       <% } else { %><%= op.note || 'Корректировка' %><% } %>
                     </b>
-                    <div class="muted small"><%= fmt.dateTime(op.created_at) %><%= pending ? ' · ждём перевод' : '' %><%= op.type === 'refund' && op.note ? ' · ' + op.note : '' %></div>
+                    <div class="muted small"><%= fmt.dateTime(op.created_at) %><%= pending ? ' · ждём перевод' : '' %><%= (op.type === 'refund' || op.type === 'order') && op.note ? ' · ' + op.note : '' %></div>
                   </div>
                   <span class="balance-op__sum<%= op.amount_rub > 0 ? ' is-plus' : '' %>"><%= op.amount_rub > 0 ? '+' : '−' %><%= fmt.rub(Math.abs(op.amount_rub)) %></span>
                 </li>

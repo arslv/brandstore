@@ -31,7 +31,7 @@ router.get('/login', (req, res) => {
 router.post('/login', limiter, (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   const password = String(req.body.password || '');
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  const user = db.prepare('SELECT * FROM users WHERE email = ? AND deleted_at IS NULL').get(email);
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
     return res.status(400).render('auth/login', { title: 'Вход', values: { email }, error: 'Неверная почта или пароль.' });
   }

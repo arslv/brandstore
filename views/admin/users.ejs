@@ -5,7 +5,7 @@
     <thead><tr><th>Имя</th><th>Почта</th><th>Телефон</th><th>Город</th><th>Заказов</th><th class="num">Оплачено</th><th class="num">Баланс</th><th>Регистрация</th></tr></thead>
     <tbody>
       <% list.forEach((u) => { %>
-        <tr data-href="/admin/orders?q=<%= encodeURIComponent(u.email) %>">
+        <tr data-href="/admin/balance?user=<%= u.id %>">
           <td><b><%= u.name || '—' %></b><% if (u.role === 'admin') { %> <span class="region">админ</span><% } %></td>
           <td><a class="link" href="mailto:<%= u.email %>"><%= u.email %></a></td>
           <td><%= u.phone %></td>

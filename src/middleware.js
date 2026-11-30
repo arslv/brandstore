@@ -32,7 +32,7 @@ function cartOwner(req) {
 function loadUser(req, res, next) {
   req.user = null;
   if (req.session.userId) {
-    req.user = db.prepare('SELECT id, email, name, phone, city, address, role FROM users WHERE id = ?').get(req.session.userId) || null;
+    req.user = db.prepare('SELECT id, email, name, phone, city, address, role FROM users WHERE id = ? AND deleted_at IS NULL').get(req.session.userId) || null;
     if (!req.user) delete req.session.userId;
   }
   next();

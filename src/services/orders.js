@@ -1,4 +1,7 @@
+const fs = require('fs');
+const path = require('path');
 const db = require('../db');
+const config = require('../config');
 const pricing = require('../lib/pricing');
 const mailer = require('../lib/mailer');
 const { getCart } = require('./cart');
@@ -147,4 +150,37 @@ function setStatus(orderId, status, { note = '', notify = true } = {}) {
   }
 }
 
-module.exports = { getOrder, createFromCart, payLegacy, recalc, refundItem, cancel, setStatus };
+// Фото, загруженные покупателем (/uploads/cart/…), удаляем, когда на них больше нет ссылок ни в корзинах, ни в заказах
+function removeUnusedUploads(urls) {
+  const dir = path.join(config.uploadsDir, 'cart');
+  for (const url of new Set(urls)) {
+    if (!/^\/uploads\/cart\/[\w.-]+$/.test(url || '')) continue;
+    const used = db.prepare('SELECT 1 FROM order_items WHERE image_url = ? UNION SELECT 1 FROM cart_items WHERE image_url = ? LIMIT 1').get(url, url);
+    if (used) continue;
+    try { fs.unlinkSync(path.join(dir, path.basename(url))); } catch { /* файла уже нет */ }
+  }
+}
+
+// Удаление заказа менеджером. Оплаченный и ещё не отправленный — сначала вся сумма возвращается на баланс покупателя
+// (как при отмене, без письма); отправленный, доставленный, отменённый и неоплаченный удаляются без движения денег.
+// Операции баланса не удаляются (это история денег): у них остаётся пометка с номером удалённого заказа.
+function remove(orderId, { refund = true, adminId = null } = {}) {
+  const res = db.transaction(() => {
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
+    if (!order) return null;
+    let refunded = 0;
+    if (refund && order.status === 'paid' && order.paid_at && order.user_id && order.total_rub > 0) {
+      balance.refund(order.user_id, order.id, order.total_rub, '', adminId);
+      refunded = order.total_rub;
+    }
+    const mark = `заказ ${order.number} удалён`;
+    db.prepare("UPDATE balance_ops SET note = CASE WHEN note = '' THEN ? ELSE note || ' · ' || ? END WHERE order_id = ?").run(mark, mark, order.id);
+    const images = db.prepare('SELECT image_url FROM order_items WHERE order_id = ?').all(order.id).map((r) => r.image_url);
+    db.prepare('DELETE FROM orders WHERE id = ?').run(order.id); // позиции и история — каскадом, у операций баланса order_id → NULL
+    return { number: order.number, refunded, images };
+  })();
+  if (res) removeUnusedUploads(res.images);
+  return res;
+}
+
+module.exports = { getOrder, createFromCart, payLegacy, recalc, refundItem, cancel, setStatus, remove, removeUnusedUploads };

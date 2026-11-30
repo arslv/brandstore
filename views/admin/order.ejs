@@ -117,6 +117,17 @@
         <% }) %>
       </ul>
     </div>
+
+    <% const refundOnDelete = order.status === 'paid' && order.paid_at && order.user_id ? order.total_rub : 0; %>
+    <form class="panel danger-zone" method="post" action="/admin/orders/<%= order.id %>/delete"
+      data-confirm="Удалить заказ <%= order.number %>?<%= refundOnDelete ? ' ' + fmt.rub(refundOnDelete) + ' вернутся на баланс покупателя.' : '' %> Это нельзя отменить.">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <p class="panel__title">Удалить заказ</p>
+      <p class="muted small" style="margin-top:-8px"><%= refundOnDelete
+        ? 'Заказ оплачен и ещё не отправлен — ' + fmt.rub(refundOnDelete) + ' вернутся на баланс покупателя. Письмо не отправляется.'
+        : 'Заказ исчезнет из админки и из кабинета покупателя. Деньги не двигаются.' %></p>
+      <button class="btn btn--danger btn--block" type="submit">Удалить заказ</button>
+    </form>
   </div>
 </div>
 <%- include('_footer') %>
